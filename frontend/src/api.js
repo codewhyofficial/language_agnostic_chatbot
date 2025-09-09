@@ -1,70 +1,339 @@
-// API configuration and utility functions
-const API_BASE_URL = 'http://localhost:8000/api';
+import axios from 'axios';
+import toast from 'react-hot-toast';
 
-// Generic API request function
-async function apiRequest(endpoint, options = {}) {
-  const url = `${API_BASE_URL}${endpoint}`;
-  const config = {
-    headers: {
-      'Content-Type': 'application/json',
-      ...options.headers,
-    },
-    ...options,
-  };
+// API configuration
+const API_BASE_URL = 'http://localhost:8000/api/v1';
 
-  try {
-    const response = await fetch(url, config);
-    
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-    
-    return await response.json();
-  } catch (error) {
-    console.error('API request failed:', error);
-    throw error;
+// Create axios instance with default config
+const apiClient = axios.create({
+  baseURL: API_BASE_URL,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+  timeout: 10000, // 10 seconds
+});
+
+// Request interceptor to add auth token
+apiClient.interceptors.request.use((config) => {
+  const token = localStorage.getItem('access_token');
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
   }
-}
+  return config;
+});
 
-// API functions for items
+// Response interceptor for error handling
+apiClient.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const originalRequest = error.config;
+
+    // Handle 401 errors (unauthorized)
+    if (error.response?.status === 401 && !originalRequest._retry) {
+      originalRequest._retry = true;
+
+      try {
+        const refreshToken = localStorage.getItem('refresh_token');
+        if (refreshToken) {
+          const response = await apiClient.post('/auth/refresh', {
+            refresh_token: refreshToken,
+          });
+          
+          const { access_token } = response.data;
+          localStorage.setItem('access_token', access_token);
+          
+          // Retry original request
+          originalRequest.headers.Authorization = `Bearer ${access_token}`;
+          return apiClient(originalRequest);
+        }
+      } catch (refreshError) {
+        // Refresh failed, redirect to login
+        localStorage.removeItem('access_token');
+        localStorage.removeItem('refresh_token');
+        localStorage.removeItem('user');
+        window.location.href = '/login';
+      }
+    }
+
+    // Show error message for other errors
+    const message = error.response?.data?.detail || error.message || 'An error occurred';
+    toast.error(message);
+
+    return Promise.reject(error);
+  }
+);
+
+// API service object with all endpoints
 export const api = {
-  // Get all items
-  async getItems() {
-    return apiRequest('/items');
+  // ==================== AUTHENTICATION ====================
+  auth: {
+    async register(userData) {
+      const response = await apiClient.post('/auth/register', userData);
+      return response.data;
+    },
+
+    async login(credentials) {
+      const response = await apiClient.post('/auth/login', credentials);
+      const { access_token, user } = response.data;
+      
+      // Store tokens and user data
+      localStorage.setItem('access_token', access_token);
+      localStorage.setItem('user', JSON.stringify(user));
+      
+      return response.data;
+    },
+
+    async logout() {
+      try {
+        await apiClient.post('/auth/logout');
+      } finally {
+        // Clear local storage regardless of API response
+        localStorage.removeItem('access_token');
+        localStorage.removeItem('refresh_token');
+        localStorage.removeItem('user');
+      }
+    },
+
+    async getProfile() {
+      const response = await apiClient.get('/auth/me');
+      return response.data;
+    },
+
+    async updateProfile(profileData) {
+      const response = await apiClient.put('/auth/me', profileData);
+      return response.data;
+    },
   },
 
-  // Get single item by ID
-  async getItem(id) {
-    return apiRequest(`/items/${id}`);
+  // ==================== CHAT ====================
+  chat: {
+    async sendMessage(messageData) {
+      const response = await apiClient.post('/chat/send', messageData);
+      return response.data;
+    },
+
+    async getSession(sessionId) {
+      const response = await apiClient.get(`/chat/session/${sessionId}`);
+      return response.data;
+    },
+
+    async getChatHistory(page = 1, perPage = 20) {
+      const response = await apiClient.get('/chat/history', {
+        params: { page, per_page: perPage },
+      });
+      return response.data;
+    },
+
+    async submitFeedback(feedbackData) {
+      const response = await apiClient.post('/chat/feedback', feedbackData);
+      return response.data;
+    },
   },
 
-  // Create new item
-  async createItem(item) {
-    return apiRequest('/items', {
-      method: 'POST',
-      body: JSON.stringify(item),
+  // ==================== NOTICES ====================
+  notices: {
+    async getNotices(params = {}) {
+      const response = await apiClient.get('/notices', { params });
+      return response.data;
+    },
+
+    async getNotice(noticeId) {
+      const response = await apiClient.get(`/notices/${noticeId}`);
+      return response.data;
+    },
+
+    // Admin functions
+    async createNotice(noticeData) {
+      const response = await apiClient.post('/admin/notices', noticeData);
+      return response.data;
+    },
+
+    async updateNotice(noticeId, noticeData) {
+      const response = await apiClient.put(`/admin/notices/${noticeId}`, noticeData);
+      return response.data;
+    },
+
+    async deleteNotice(noticeId) {
+      const response = await apiClient.delete(`/admin/notices/${noticeId}`);
+      return response.data;
+    },
+  },
+
+  // ==================== DEADLINES ====================
+  deadlines: {
+    async getDeadlines(params = {}) {
+      const response = await apiClient.get('/deadlines', { params });
+      return response.data;
+    },
+
+    async getDeadline(deadlineId) {
+      const response = await apiClient.get(`/deadlines/${deadlineId}`);
+      return response.data;
+    },
+
+    // Admin functions
+    async createDeadline(deadlineData) {
+      const response = await apiClient.post('/admin/deadlines', deadlineData);
+      return response.data;
+    },
+
+    async updateDeadline(deadlineId, deadlineData) {
+      const response = await apiClient.put(`/admin/deadlines/${deadlineId}`, deadlineData);
+      return response.data;
+    },
+
+    async deleteDeadline(deadlineId) {
+      const response = await apiClient.delete(`/admin/deadlines/${deadlineId}`);
+      return response.data;
+    },
+  },
+
+  // ==================== SLOT BOOKING ====================
+  slots: {
+    async bookSlot(slotData) {
+      const response = await apiClient.post('/slots/book', slotData);
+      return response.data;
+    },
+
+    async getUserSlots(params = {}) {
+      const response = await apiClient.get('/slots/user', { params });
+      return response.data;
+    },
+
+    async getStaffSchedule(params = {}) {
+      const response = await apiClient.get('/slots/staff', { params });
+      return response.data;
+    },
+
+    async cancelSlot(slotId) {
+      const response = await apiClient.put(`/slots/cancel/${slotId}`);
+      return response.data;
+    },
+
+    // Admin functions
+    async getAllSlots(params = {}) {
+      const response = await apiClient.get('/slots/admin/all', { params });
+      return response.data;
+    },
+
+    async completeSlot(slotId) {
+      const response = await apiClient.put(`/slots/admin/complete/${slotId}`);
+      return response.data;
+    },
+  },
+
+  // ==================== ADMIN - FAQs/INGESTION ====================
+  admin: {
+    async ingestDocument(formData) {
+      const response = await apiClient.post('/admin/faqs/ingest', formData, {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+      });
+      return response.data;
+    },
+
+    async getFAQs(params = {}) {
+      const response = await apiClient.get('/admin/faqs', { params });
+      return response.data;
+    },
+
+    async deleteFAQ(faqId) {
+      const response = await apiClient.delete(`/admin/faqs/${faqId}`);
+      return response.data;
+    },
+
+    // Analytics
+    async getAnalyticsSummary(days = 30) {
+      const response = await apiClient.get('/admin/analytics/summary', {
+        params: { days },
+      });
+      return response.data;
+    },
+
+    async getChatLogs(params = {}) {
+      const response = await apiClient.get('/admin/analytics/chats', { params });
+      return response.data;
+    },
+
+    async resolveChat(chatId) {
+      const response = await apiClient.post(`/admin/analytics/chats/${chatId}/resolve`);
+      return response.data;
+    },
+
+    async getUsageStatistics(days = 7) {
+      const response = await apiClient.get('/admin/analytics/usage', {
+        params: { days },
+      });
+      return response.data;
+    },
+  },
+
+  // ==================== SYSTEM ====================
+  system: {
+    async healthCheck() {
+      const response = await axios.get('http://localhost:8000/health');
+      return response.data;
+    },
+
+    async getApiInfo() {
+      const response = await axios.get(`${API_BASE_URL}/info`);
+      return response.data;
+    },
+  },
+};
+
+// Utility functions
+export const apiUtils = {
+  // Check if user is authenticated
+  isAuthenticated() {
+    return !!localStorage.getItem('access_token');
+  },
+
+  // Get current user from localStorage
+  getCurrentUser() {
+    const userStr = localStorage.getItem('user');
+    return userStr ? JSON.parse(userStr) : null;
+  },
+
+  // Clear authentication data
+  clearAuth() {
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('refresh_token');
+    localStorage.removeItem('user');
+  },
+
+  // Language utilities
+  SUPPORTED_LANGUAGES: {
+    en: 'English',
+    hi: 'हिन्दी',
+    mrw: 'मारवाड़ी',
+    mew: 'मेवाड़ी',
+    shk: 'शेखावटी',
+  },
+
+  getLanguageName(code) {
+    return this.SUPPORTED_LANGUAGES[code] || code;
+  },
+
+  // Format date utilities
+  formatDate(dateString) {
+    return new Date(dateString).toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
     });
   },
 
-  // Update item
-  async updateItem(id, item) {
-    return apiRequest(`/items/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(item),
-    });
-  },
-
-  // Delete item
-  async deleteItem(id) {
-    return apiRequest(`/items/${id}`, {
-      method: 'DELETE',
-    });
-  },
-
-  // Health check
-  async healthCheck() {
-    return apiRequest('/', {
-      baseURL: 'http://localhost:8000',
+  formatDateTime(dateString) {
+    return new Date(dateString).toLocaleString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
     });
   },
 };
+
+export default api;
