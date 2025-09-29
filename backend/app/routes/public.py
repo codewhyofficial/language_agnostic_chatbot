@@ -7,6 +7,7 @@ from ..schemas import (
 )
 from ..models import User, Language, Priority
 from ..auth import get_current_active_user
+from ..utils import convert_mongo_document, safe_language_conversion
 from ..database import get_database
 from bson import ObjectId
 
@@ -26,34 +27,33 @@ async def get_notices(
     """Get published notices (public access for students)"""
     db = await get_database()
     
-    # Build filter
-    filter_dict = {"published_at": {"$lte": datetime.utcnow()}}
+    # Build filter for FAQ model
+    filter_dict = {}
     
-    # Filter by expiry
+    # Filter by expiry (FAQs with expires_at field)
     if active_only:
         filter_dict["$or"] = [
             {"expires_at": None},
             {"expires_at": {"$gte": datetime.utcnow()}}
         ]
     
-    # Filter by language
+    # Filter by language (FAQs have single language field)
     if language:
-        filter_dict["languages"] = language.value
+        filter_dict["language"] = language.value
     
-    # Filter by tag
+    # Filter by tag (FAQs have tags array)
     if tag:
-        filter_dict["tags"] = tag
+        filter_dict["tags"] = {"$in": [tag]}
     
     # Calculate skip
     skip = (page - 1) * per_page
     
-    # Get total count
-    total = await db.notices.count_documents(filter_dict)
+    # Get total count from FAQs collection (notices are stored as FAQs)
+    total = await db.faqs.count_documents(filter_dict)
     
-    # Get notices
-    notices_cursor = db.notices.find(filter_dict).sort([
-        ("priority", -1),  # High priority first
-        ("published_at", -1)  # Then by newest
+    # Get notices from FAQs collection
+    notices_cursor = db.faqs.find(filter_dict).sort([
+        ("created_at", -1)  # Sort by newest first
     ]).skip(skip).limit(per_page)
     
     notices = []
@@ -61,16 +61,16 @@ async def get_notices(
         notices.append(NoticeResponse(
             id=str(notice_data["_id"]),
             title=notice_data["title"],
-            body=notice_data["body"],
-            attachments=notice_data.get("attachments", []),
-            published_at=notice_data["published_at"],
+            body=notice_data["content"],  # Use content field from FAQ
+            attachments=[],  # No attachments in FAQ model
+            published_at=notice_data["created_at"],  # Use created_at as published_at
             expires_at=notice_data.get("expires_at"),
-            priority=Priority(notice_data["priority"]),
-            languages=[Language(lang) for lang in notice_data.get("languages", [])],
+            priority=Priority.NORMAL,  # Default priority for FAQs
+            languages=[notice_data.get("language", "en")],  # Single language from FAQ
             tags=notice_data.get("tags", []),
-            created_by=str(notice_data["created_by"]),
+            created_by="admin",  # All FAQs are created by admin
             created_at=notice_data["created_at"],
-            updated_at=notice_data["updated_at"]
+            updated_at=notice_data["created_at"]
         ))
     
     return NoticesListResponse(
@@ -108,7 +108,7 @@ async def get_notice_by_id(
         published_at=notice_data["published_at"],
         expires_at=notice_data.get("expires_at"),
         priority=Priority(notice_data["priority"]),
-        languages=[Language(lang) for lang in notice_data.get("languages", [])],
+        languages=safe_language_conversion(notice_data.get("languages", [])),
         tags=notice_data.get("tags", []),
         created_by=str(notice_data["created_by"]),
         created_at=notice_data["created_at"],

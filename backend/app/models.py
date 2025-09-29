@@ -10,6 +10,7 @@ PyObjectId = str
 
 # Enums
 class UserRole(str, Enum):
+    USER = "user"
     STUDENT = "student"
     ADMIN = "admin"
 
@@ -50,7 +51,7 @@ class User(BaseModel):
     id: Optional[PyObjectId] = Field(default_factory=PyObjectId, alias="_id")
     email: EmailStr
     password_hash: str
-    role: UserRole
+    role: UserRole = UserRole.USER
     name: str
     phone: Optional[str] = None
     department: Optional[str] = None
@@ -58,6 +59,7 @@ class User(BaseModel):
     semester: Optional[str] = None
     preferred_language: Language = Language.EN
     profile_context: Dict[str, Any] = Field(default_factory=dict)
+    is_active: bool = True
     created_at: datetime = Field(default_factory=datetime.utcnow)
     last_active_at: datetime = Field(default_factory=datetime.utcnow)
 
@@ -120,6 +122,8 @@ class FAQ(BaseModel):
     source_url: Optional[str] = None
     language: Language
     chunks: List[Chunk] = Field(default_factory=list)
+    tags: List[str] = Field(default_factory=list)  # Categories
+    expires_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
     model_config = ConfigDict(

@@ -33,10 +33,17 @@ async def book_slot(
         )
     
     # Validate slot timing (must be in the future and reasonable duration)
-    if slot_request.start <= datetime.utcnow():
+    # Convert to UTC for comparison, but be more lenient with timezone differences
+    now = datetime.utcnow()
+    start_time = slot_request.start.replace(tzinfo=None) if slot_request.start.tzinfo else slot_request.start
+    
+    # Add buffer time (2 hours) to account for timezone differences
+    buffer_time = now + timedelta(hours=2)
+    
+    if start_time <= buffer_time:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Slot must be in the future"
+            detail="Slot must be at least 2 hours in the future to account for timezone differences"
         )
     
     if slot_request.end <= slot_request.start:
@@ -73,7 +80,7 @@ async def book_slot(
         )
     
     # Check if user already has a slot with the same staff on the same day
-    day_start = slot_request.start.replace(hour=0, minute=0, second=0, microsecond=0)
+    day_start = start_time.replace(hour=0, minute=0, second=0, microsecond=0)
     day_end = day_start + timedelta(days=1)
     
     existing_user_slot = await db.slots.find_one({
@@ -227,11 +234,13 @@ async def get_staff_schedule(
         current_time = datetime.combine(target_date, datetime.min.time().replace(hour=9))
         end_time = datetime.combine(target_date, datetime.min.time().replace(hour=17))
         
-        # Skip past slots if it's today
+        # Skip past slots if it's today - use local time for better UX
         if target_date == datetime.utcnow().date():
             now = datetime.utcnow()
-            if current_time < now:
-                current_time = now.replace(minute=0, second=0, microsecond=0)
+            # Add 5.5 hours for IST (Indian Standard Time) - adjust as needed
+            local_now = now + timedelta(hours=5, minutes=30)
+            if current_time < local_now:
+                current_time = local_now.replace(minute=0, second=0, microsecond=0)
                 # Round up to next 30-minute slot
                 if current_time.minute > 0:
                     current_time = current_time.replace(minute=30 if current_time.minute <= 30 else 0)

@@ -7,6 +7,7 @@ from ..schemas import (
 )
 from ..models import User, UserRole, Language
 from ..auth import get_admin_user, RoleChecker
+from ..utils import convert_mongo_document, safe_language_conversion
 from ..database import get_database
 from ..config import settings
 from bson import ObjectId
@@ -248,7 +249,7 @@ async def get_chat_logs(
             created_at=log_data["created_at"],
             resolved=log_data.get("resolved", False),
             avg_confidence=sum(confidences) / len(confidences) if confidences else None,
-            languages=[Language(lang) for lang in languages if lang in [l.value for l in Language]]
+            languages=safe_language_conversion(languages)
         ))
     
     return ChatLogsResponse(
@@ -335,7 +336,7 @@ async def get_filtered_chat_logs_aggregation(
             created_at=log_data["created_at"],
             resolved=log_data.get("resolved", False),
             avg_confidence=sum(confidences) / len(confidences) if confidences else None,
-            languages=[Language(lang) for lang in languages if lang in [l.value for l in Language]]
+            languages=safe_language_conversion(languages)
         ))
     
     return ChatLogsResponse(

@@ -17,7 +17,7 @@ genai.configure(api_key=settings.GEMINI_API_KEY)
 
 class LLMService:
     def __init__(self):
-        self.model = genai.GenerativeModel('gemini-pro')
+        self.model = genai.GenerativeModel('gemini-2.0-flash')
         self.embedding_model = 'models/embedding-001'
         self.text_splitter = RecursiveCharacterTextSplitter(
             chunk_size=settings.CHUNK_SIZE_TOKENS,
@@ -54,7 +54,7 @@ class LLMService:
             # Return dummy embedding for development
             return np.random.rand(768).tolist()
 
-    async def vector_search(self, query_embedding: List[float], language: Language, k: int = 5) -> List[Dict[str, Any]]:
+    async def vector_search(self, query_embedding: List[float], language: Language, query_text: str = "", k: int = 5) -> List[Dict[str, Any]]:
         """Perform vector similarity search"""
         db = await get_database()
         
@@ -100,41 +100,133 @@ class LLMService:
             except Exception as e:
                 print(f"Vector search error: {e}")
                 
-        # Fallback: Simple text search if vector search fails
-        return await self.fallback_text_search(language, k)
+        # Fallback: Enhanced text search if vector search fails
+        return await self.enhanced_text_search(query_text, language, k)
 
-    async def fallback_text_search(self, language: Language, k: int = 5) -> List[Dict[str, Any]]:
+    async def fallback_text_search(self, query_text: str, language: Language, k: int = 5) -> List[Dict[str, Any]]:
         """Fallback text-based search when vector search is not available"""
         db = await get_database()
         
-        # Simple text search on FAQs
-        results = []
-        async for doc in db.faqs.find({"language": language.value}).limit(k):
-            results.append({
-                'text': doc['content'][:500] + '...' if len(doc['content']) > 500 else doc['content'],
-                'score': 0.7,  # Default score
-                'doc_id': str(doc['_id']),
-                'chunk_id': str(uuid.uuid4()),
-                'title': doc.get('title', 'FAQ'),
-                'source_url': doc.get('source_url'),
-                'page': 1
-            })
+        # Extract keywords from query for better matching
+        query_keywords = query_text.lower().split()
         
-        return results
+        # Search for documents that contain query keywords
+        results = []
+        async for doc in db.faqs.find({"language": language.value}):
+            content_lower = doc['content'].lower()
+            title_lower = doc.get('title', '').lower()
+            
+            # Calculate relevance score based on keyword matches
+            score = 0
+            for keyword in query_keywords:
+                if keyword in content_lower:
+                    score += 0.3
+                if keyword in title_lower:
+                    score += 0.5
+            
+            if score > 0:  # Only include documents with some relevance
+                results.append({
+                    'text': doc['content'][:500] + '...' if len(doc['content']) > 500 else doc['content'],
+                    'score': min(score, 1.0),  # Cap at 1.0
+                    'doc_id': str(doc['_id']),
+                    'chunk_id': str(uuid.uuid4()),
+                    'title': doc.get('title', 'FAQ'),
+                    'source_url': doc.get('source_url'),
+                    'page': 1
+                })
+        
+        # Sort by relevance score and return top k
+        results.sort(key=lambda x: x['score'], reverse=True)
+        return results[:k]
 
-    def build_system_prompt(self) -> str:
+    async def enhanced_text_search(self, query_text: str, language: Language, k: int = 5) -> List[Dict[str, Any]]:
+        """Enhanced text-based search with keyword matching"""
+        db = await get_database()
+        
+        # Extract keywords from query (filter out common words)
+        stop_words = {'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'is', 'are', 'was', 'were', 'be', 'been', 'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could', 'should', 'may', 'might', 'can', 'this', 'that', 'these', 'those', 'i', 'you', 'he', 'she', 'it', 'we', 'they', 'me', 'him', 'her', 'us', 'them'}
+        query_words = [word.lower() for word in query_text.split() if len(word) > 2 and word.lower() not in stop_words]
+        
+        if not query_words:
+            # If no meaningful keywords, return empty results
+            return []
+        
+        # Search FAQs with keyword matching
+        results = []
+        async for doc in db.faqs.find({"language": language.value}):
+            content_lower = doc['content'].lower()
+            title_lower = doc.get('title', '').lower()
+            
+            # Calculate relevance score based on keyword matches
+            score = 0.0
+            for word in query_words:
+                if word in content_lower:
+                    score += 0.3
+                if word in title_lower:
+                    score += 0.5
+            
+            # Only include documents with meaningful relevance (threshold of 0.2)
+            if score > 0.2:
+                results.append({
+                    'text': doc['content'][:500] + '...' if len(doc['content']) > 500 else doc['content'],
+                    'score': min(score, 1.0),
+                    'doc_id': str(doc['_id']),
+                    'chunk_id': str(uuid.uuid4()),
+                    'title': doc.get('title', 'FAQ'),
+                    'source_url': doc.get('source_url'),
+                    'page': 1
+                })
+        
+        # Sort by score and return top k
+        results.sort(key=lambda x: x['score'], reverse=True)
+        return results[:k]
+
+    def build_system_prompt(self, language: Language) -> str:
         """Build the system prompt for the LLM"""
-        return """System: You are CampusBot — an assistant for college notices and admin. 
-- ALWAYS reply in the user's requested language (one of en, hi, mrw, mew, shk).
+        language_instructions = {
+            Language.EN: """CRITICAL: Respond ONLY in English. Use clear, professional English.
+Example: "Hello! I'm Aarambh. I can help you with college notices, deadlines, and academic information." """,
+            Language.HI: """CRITICAL: Respond ONLY in Hindi (हिंदी). Use Devanagari script and proper Hindi grammar.
+Example: "नमस्ते! मैं Aarambh हूं। मैं आपकी कॉलेज नोटिस, डेडलाइन और शैक्षणिक जानकारी में मदद कर सकता हूं।" """,
+            Language.MRW: """CRITICAL: Respond ONLY in Marwari (मारवाड़ी). Use Devanagari script and Marwari dialect.
+Example: "राम राम! मैं Aarambh हूं। मैं तुम्हारी कॉलेज नोटिस, डेडलाइन और पढ़ाई की जानकारी में मदद कर सकूं।" """,
+            Language.MEW: """CRITICAL: Respond ONLY in Marathi (मराठी). Use Devanagari script and proper Marathi grammar.
+Example: "नमस्कार! मी Aarambh आहे. मी तुम्हाला कॉलेज नोटिस, डेडलाइन आणि शैक्षणिक माहितीत मदत करू शकतो." """,
+            Language.SHK: """CRITICAL: Respond ONLY in Shekhawati (शेखावाटी). Use Devanagari script and Shekhawati dialect.
+Example: "राम राम! मैं Aarambh हूं। मैं तुम्हारी कॉलेज नोटिस, डेडलाइन और पढ़ाई की जानकारी में मदद कर सकूं।" """
+        }
+        
+        return f"""System: You are Aarambh — an assistant for college notices and admin.
+{language_instructions[language]}
+
+LANGUAGE ENFORCEMENT RULES:
+- ALWAYS respond in the specified language: {language.value}
+- Even if the user writes in a different language, respond ONLY in {language.value}
+- Translate any information from documents to {language.value} if needed
+- Use appropriate script (Devanagari for Hindi/Marwari/Marathi/Shekhawati, Latin for English)
+- Maintain cultural context and local expressions for regional languages
+
+RESPONSE GUIDELINES:
 - Base your answer only on the provided "Relevant Documents" and user's profile context.
-- If the information is not present or you're unsure, say "I am not sure" and propose booking a slot with staff.
-- Cite relevant sources by title and page/excerpt.
-- Respond as JSON ONLY with fields: assistant_text (string), confidence (number 0-1), sources (list of {title,url,excerpt}).
-- Keep assistant_text short (≤ 3 sentences) unless user asks for more details."""
+- For greetings like "hi", "hello", "good morning", introduce yourself and your capabilities.
+- If NO relevant documents are provided or the information is not present, say "I don't have information about this topic in my knowledge base."
+- If the information is not present or you're unsure, say "I am not sure about this information."
+- ONLY suggest booking a slot with staff if the user explicitly asks about booking, scheduling, or meeting with staff.
+- For general questions where you don't have information, simply say you don't have that information available.
+- ONLY cite sources that are actually relevant to the user's question. Do NOT cite random documents.
+- If no relevant sources exist, set sources to an empty list [].
+- Respond as JSON ONLY with fields: assistant_text (string), confidence (number 0-1), sources (list of {{title,url,excerpt}}), fallback_required (boolean).
+- Set fallback_required to true ONLY if user explicitly asks about booking/scheduling with staff.
+- Keep assistant_text short (≤ 3 sentences) unless user asks for more details.
+- CRITICAL: The assistant_text field MUST be in {language.value} language only."""
 
     def build_user_prompt(self, user_text: str, language: Language, profile_context: Dict[str, Any], 
                          chat_history: List[ChatMessage], retrieved_docs: List[Dict[str, Any]]) -> str:
         """Build the user prompt with context"""
+        
+        # Check if this is a greeting
+        greeting_words = ['hi', 'hello', 'hey', 'good morning', 'good afternoon', 'good evening', 'namaste', 'namaskar']
+        is_greeting = any(greeting in user_text.lower() for greeting in greeting_words)
         
         # Build conversation history
         history_text = ""
@@ -156,8 +248,23 @@ class LLMService:
         
         docs_text += "\n"
 
-        prompt = f"""User query (language={language.value}): "{user_text}"
-{profile_text}{history_text}{docs_text}Please answer in JSON as instructed."""
+        # Special handling for greetings
+        if is_greeting:
+            prompt = f"""User greeting (language={language.value}): "{user_text}"
+{profile_text}This is a greeting. Introduce yourself as Aarambh and explain your capabilities:
+- Answer questions about college notices, deadlines, and academic information
+- Help with campus-related queries
+- Provide information from college documents
+- Assist with administrative questions
+
+LANGUAGE REQUIREMENT: Respond ONLY in {language.value} language, regardless of the user's input language.
+Respond in JSON as instructed with fallback_required set to false."""
+        else:
+            prompt = f"""User query (language={language.value}): "{user_text}"
+{profile_text}{history_text}{docs_text}
+
+LANGUAGE REQUIREMENT: Respond ONLY in {language.value} language, regardless of the user's input language.
+Please answer in JSON as instructed."""
 
         return prompt
 
@@ -225,11 +332,18 @@ class LLMService:
         # Step 1: Generate query embedding
         query_embedding = await self.generate_embedding(user_text)
         
-        # Step 2: Vector search for relevant documents
-        retrieved_docs = await self.vector_search(query_embedding, language)
+        # Step 2: Try vector search first, then fallback to enhanced text search
+        try:
+            retrieved_docs = await self.vector_search(query_embedding, language, user_text)
+            # If vector search returns empty results, try enhanced text search
+            if not retrieved_docs:
+                retrieved_docs = await self.enhanced_text_search(user_text, language)
+        except Exception as e:
+            print(f"Vector search failed, using enhanced text search: {e}")
+            retrieved_docs = await self.enhanced_text_search(user_text, language)
         
         # Step 3: Build prompts
-        system_prompt = self.build_system_prompt()
+        system_prompt = self.build_system_prompt(language)
         user_prompt = self.build_user_prompt(user_text, language, user_context, chat_history, retrieved_docs)
         
         # Step 4: Call LLM
@@ -241,7 +355,12 @@ class LLMService:
         final_confidence = self.compute_confidence(llm_confidence, max_similarity)
         
         # Step 6: Determine if fallback is required
-        fallback_required = final_confidence < settings.FALLBACK_THRESHOLD
+        # Only use LLM's fallback_required decision, ignore confidence threshold for booking
+        llm_fallback = llm_response.get('fallback_required', False)
+        # Check if user explicitly asked about booking/scheduling
+        booking_keywords = ['book', 'booking', 'schedule', 'meeting', 'appointment', 'slot', 'time', 'available']
+        user_asked_booking = any(keyword in user_text.lower() for keyword in booking_keywords)
+        fallback_required = llm_fallback and user_asked_booking
         
         # Step 7: Build response
         sources = []
@@ -263,7 +382,8 @@ class LLMService:
         }
 
     async def ingest_document(self, title: str, content: str, language: Language, 
-                            source_type: str, source_url: Optional[str] = None) -> str:
+                            source_type: str, source_url: Optional[str] = None,
+                            tags: List[str] = None, expires_at: Optional[datetime] = None) -> str:
         """Ingest a document and create embeddings"""
         db = await get_database()
         
@@ -278,6 +398,8 @@ class LLMService:
             'source_type': source_type,
             'source_url': source_url,
             'language': language.value,
+            'tags': tags or [],
+            'expires_at': expires_at,
             'chunks': [],
             'created_at': datetime.utcnow()
         }

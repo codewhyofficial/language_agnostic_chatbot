@@ -73,7 +73,7 @@ def main():
     
     # Test 5: Login endpoint 
     login_data = {
-        "email": "student@demo.com",  # From seed data
+        "email": "student@demo.com",  # From seed data (now has 'user' role)
         "password": "password"
     }
     

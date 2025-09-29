@@ -7,11 +7,12 @@ import io
 from ..schemas import (
     NoticeCreate, NoticeUpdate, NoticeResponse, NoticesListResponse,
     DeadlineCreate, DeadlineUpdate, DeadlineResponse, DeadlinesListResponse,
-    FAQIngestRequest, FAQResponse, FAQListResponse, ApiResponse,
+    FAQIngestRequest, FAQUpdateRequest, FAQResponse, FAQListResponse, ApiResponse,
     AnalyticsSummary, ChatLogsResponse, ChatAnalyticsFilter
 )
 from ..models import User, UserRole, Notice, Deadline, FAQ, Language, SourceType, Priority
 from ..auth import get_admin_user, RoleChecker
+from ..utils import convert_mongo_document, safe_language_conversion, safe_single_language_conversion
 from ..database import get_database
 from ..llm_service import llm_service
 from bson import ObjectId
@@ -118,7 +119,7 @@ async def update_notice(
         published_at=updated_notice["published_at"],
         expires_at=updated_notice.get("expires_at"),
         priority=Priority(updated_notice["priority"]),
-        languages=[Language(lang) for lang in updated_notice["languages"]],
+        languages=safe_language_conversion(updated_notice["languages"]),
         tags=updated_notice["tags"],
         created_by=str(updated_notice["created_by"]),
         created_at=updated_notice["created_at"],
@@ -259,41 +260,85 @@ async def delete_deadline(
 
 @router.post("/faqs/ingest", response_model=ApiResponse)
 async def ingest_document(
-    file: UploadFile = File(...),
+    file: UploadFile = File(None),
     title: str = Form(...),
     language: Language = Form(...),
     source_type: SourceType = Form(...),
     tags: str = Form(""),
+    source_url: str = Form(""),
+    expires_at: str = Form(""),
     current_user: User = Depends(admin_required)
 ):
     """Ingest a document (PDF/text) and create embeddings"""
     
-    # Validate file type
-    allowed_types = ["application/pdf", "text/plain", "application/msword"]
-    if file.content_type not in allowed_types:
+    # Validate required fields
+    if not title.strip():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Unsupported file type. Only PDF, TXT, and DOC files are allowed."
+            detail="Title is required"
+        )
+    
+    # Validate that either file or source_url is provided
+    if not file and not source_url.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Either a file or source URL must be provided"
         )
     
     try:
-        # Read file content
-        file_content = await file.read()
+        text_content = ""
         
-        # Extract text based on file type
-        if file.content_type == "application/pdf":
-            text_content = extract_pdf_text(file_content)
-        else:
-            text_content = file_content.decode("utf-8")
-        
-        if not text_content.strip():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Could not extract text from the file"
-            )
+        if file and file.filename:
+            # Validate file type
+            allowed_types = ["application/pdf", "text/plain", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]
+            if file.content_type not in allowed_types:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Unsupported file type: {file.content_type}. Only PDF, TXT, DOC, and DOCX files are allowed."
+                )
+            
+            # Read file content
+            file_content = await file.read()
+            
+            # Extract text based on file type
+            try:
+                if file.content_type == "application/pdf":
+                    text_content = extract_pdf_text(file_content)
+                elif file.content_type in ["application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]:
+                    # For DOC/DOCX files, we'll need a proper library like python-docx
+                    # For now, return a placeholder
+                    text_content = f"Document: {title}\n[Binary document content - text extraction not implemented for DOC/DOCX files]"
+                else:
+                    text_content = file_content.decode("utf-8")
+            except Exception as e:
+                print(f"Error extracting text: {e}")
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Could not extract text from the file: {str(e)}"
+                )
+            
+            if not text_content.strip():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Could not extract text from the file. The file might be empty or corrupted."
+                )
+        elif source_url.strip():
+            # For link-only notices, create a simple text content
+            text_content = f"Link: {source_url.strip()}\nTitle: {title}"
         
         # Parse tags
         tag_list = [tag.strip() for tag in tags.split(",") if tag.strip()]
+        
+        # Parse expiry date
+        expires_at_dt = None
+        if expires_at.strip():
+            try:
+                expires_at_dt = datetime.fromisoformat(expires_at.replace('Z', '+00:00'))
+            except ValueError:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid expiry date format"
+                )
         
         # Ingest document through LLM service
         doc_id = await llm_service.ingest_document(
@@ -301,7 +346,9 @@ async def ingest_document(
             content=text_content,
             language=language,
             source_type=source_type.value,
-            source_url=None
+            source_url=source_url.strip() if source_url.strip() else None,
+            tags=tag_list,
+            expires_at=expires_at_dt
         )
         
         return ApiResponse(
@@ -367,7 +414,9 @@ async def list_faqs(
             content=faq_data["content"],
             source_type=SourceType(faq_data["source_type"]),
             source_url=faq_data.get("source_url"),
-            language=Language(faq_data["language"]),
+            language=safe_single_language_conversion(faq_data["language"]),
+            tags=faq_data.get("tags", []),
+            expires_at=faq_data.get("expires_at"),
             created_at=faq_data["created_at"]
         ))
     
@@ -377,6 +426,61 @@ async def list_faqs(
         page=page,
         per_page=per_page
     )
+
+@router.put("/faqs/{faq_id}", response_model=ApiResponse)
+async def update_faq(
+    faq_id: str,
+    faq_data: FAQUpdateRequest,
+    current_user: User = Depends(admin_required)
+):
+    """Update a FAQ document"""
+    try:
+        db = await get_database()
+        
+        # Convert string ID to ObjectId
+        try:
+            object_id = ObjectId(faq_id)
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid FAQ ID format"
+            )
+        
+        # Check if FAQ exists
+        existing_faq = await db.faqs.find_one({"_id": object_id})
+        if not existing_faq:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="FAQ not found"
+            )
+        
+        # Update FAQ
+        update_data = faq_data.model_dump(exclude_unset=True)
+        if 'expires_at' in update_data and update_data['expires_at']:
+            update_data['expires_at'] = datetime.fromisoformat(update_data['expires_at'].replace('Z', '+00:00'))
+        
+        result = await db.faqs.update_one(
+            {"_id": object_id},
+            {"$set": update_data}
+        )
+        
+        if result.modified_count == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No changes made to FAQ"
+            )
+        
+        return ApiResponse(
+            status="success",
+            message="FAQ updated successfully"
+        )
+        
+    except Exception as e:
+        print(f"Error updating FAQ: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to update FAQ"
+        )
 
 @router.delete("/faqs/{faq_id}", response_model=ApiResponse)
 async def delete_faq(
@@ -402,3 +506,278 @@ async def delete_faq(
         status="success",
         message="FAQ and embeddings deleted successfully"
     )
+
+# ==================== USER MANAGEMENT ====================
+
+@router.get("/users", response_model=dict)
+async def get_users(
+    page: int = Query(1, ge=1),
+    per_page: int = Query(20, ge=1, le=100),
+    search: str = Query(""),
+    role: str = Query(""),
+    status: str = Query(""),
+    current_user: User = Depends(admin_required)
+):
+    """Get all users with pagination and filtering"""
+    db = await get_database()
+    
+    # Build filter query
+    filter_dict = {}
+    
+    if search:
+        filter_dict["$or"] = [
+            {"name": {"$regex": search, "$options": "i"}},
+            {"email": {"$regex": search, "$options": "i"}},
+            {"department": {"$regex": search, "$options": "i"}}
+        ]
+    
+    if role:
+        filter_dict["role"] = role
+    
+    if status:
+        if status == "active":
+            filter_dict["is_active"] = True
+        elif status == "inactive":
+            filter_dict["is_active"] = False
+    
+    # Get total count
+    total = await db.users.count_documents(filter_dict)
+    
+    # Get users with pagination
+    skip = (page - 1) * per_page
+    users_cursor = db.users.find(filter_dict).sort("created_at", -1).skip(skip).limit(per_page)
+    
+    users = []
+    async for user_data in users_cursor:
+        users.append({
+            "id": str(user_data["_id"]),
+            "name": user_data.get("name", ""),
+            "email": user_data.get("email", ""),
+            "role": user_data.get("role", "user"),
+            "department": user_data.get("department", ""),
+            "course": user_data.get("course", ""),
+            "semester": user_data.get("semester", ""),
+            "phone": user_data.get("phone", ""),
+            "preferred_language": user_data.get("preferred_language", "en"),
+            "is_active": user_data.get("is_active", True),
+            "last_login": user_data.get("last_login"),
+            "created_at": user_data.get("created_at", datetime.utcnow())
+        })
+    
+    return {
+        "users": users,
+        "total": total,
+        "page": page,
+        "per_page": per_page
+    }
+
+@router.get("/users/{user_id}", response_model=dict)
+async def get_user(
+    user_id: str,
+    current_user: User = Depends(admin_required)
+):
+    """Get a specific user by ID"""
+    db = await get_database()
+    
+    try:
+        user_data = await db.users.find_one({"_id": ObjectId(user_id)})
+        if not user_data:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found"
+            )
+        
+        return {
+            "id": str(user_data["_id"]),
+            "name": user_data.get("name", ""),
+            "email": user_data.get("email", ""),
+            "role": user_data.get("role", "user"),
+            "department": user_data.get("department", ""),
+            "course": user_data.get("course", ""),
+            "semester": user_data.get("semester", ""),
+            "phone": user_data.get("phone", ""),
+            "preferred_language": user_data.get("preferred_language", "en"),
+            "is_active": user_data.get("is_active", True),
+            "last_login": user_data.get("last_login"),
+            "created_at": user_data.get("created_at", datetime.utcnow())
+        }
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid user ID format"
+        )
+
+@router.post("/users", response_model=ApiResponse)
+async def create_user(
+    user_data: dict,
+    current_user: User = Depends(admin_required)
+):
+    """Create a new user"""
+    db = await get_database()
+    
+    # Validate required fields
+    required_fields = ["name", "email", "password"]
+    for field in required_fields:
+        if not user_data.get(field):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"{field} is required"
+            )
+    
+    # Check if user already exists
+    existing_user = await db.users.find_one({"email": user_data["email"]})
+    if existing_user:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User with this email already exists"
+        )
+    
+    # Hash password
+    from passlib.context import CryptContext
+    pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+    hashed_password = pwd_context.hash(user_data["password"])
+    
+    # Create user document
+    user_doc = {
+        "name": user_data["name"],
+        "email": user_data["email"],
+        "password": hashed_password,
+        "role": user_data.get("role", "user"),
+        "department": user_data.get("department", ""),
+        "course": user_data.get("course", ""),
+        "semester": user_data.get("semester", ""),
+        "phone": user_data.get("phone", ""),
+        "preferred_language": user_data.get("preferred_language", "en"),
+        "is_active": user_data.get("is_active", True),
+        "created_at": datetime.utcnow(),
+        "last_login": None
+    }
+    
+    result = await db.users.insert_one(user_doc)
+    
+    return ApiResponse(
+        status="success",
+        message="User created successfully",
+        data={"user_id": str(result.inserted_id)}
+    )
+
+@router.put("/users/{user_id}", response_model=ApiResponse)
+async def update_user(
+    user_id: str,
+    user_data: dict,
+    current_user: User = Depends(admin_required)
+):
+    """Update a user"""
+    db = await get_database()
+    
+    try:
+        # Check if user exists
+        existing_user = await db.users.find_one({"_id": ObjectId(user_id)})
+        if not existing_user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found"
+            )
+        
+        # Prepare update data
+        update_data = {}
+        allowed_fields = ["name", "email", "role", "department", "course", "semester", "phone", "preferred_language", "is_active"]
+        
+        for field in allowed_fields:
+            if field in user_data:
+                update_data[field] = user_data[field]
+        
+        # Handle password update
+        if "password" in user_data and user_data["password"]:
+            from passlib.context import CryptContext
+            pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+            update_data["password"] = pwd_context.hash(user_data["password"])
+        
+        # Update user
+        result = await db.users.update_one(
+            {"_id": ObjectId(user_id)},
+            {"$set": update_data}
+        )
+        
+        if result.modified_count == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No changes made to user"
+            )
+        
+        return ApiResponse(
+            status="success",
+            message="User updated successfully"
+        )
+        
+    except Exception as e:
+        if isinstance(e, HTTPException):
+            raise e
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid user ID format"
+        )
+
+@router.patch("/users/{user_id}/status", response_model=ApiResponse)
+async def toggle_user_status(
+    user_id: str,
+    status_data: dict,
+    current_user: User = Depends(admin_required)
+):
+    """Toggle user active status"""
+    db = await get_database()
+    
+    try:
+        result = await db.users.update_one(
+            {"_id": ObjectId(user_id)},
+            {"$set": {"is_active": status_data.get("is_active", True)}}
+        )
+        
+        if result.modified_count == 0:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found"
+            )
+        
+        return ApiResponse(
+            status="success",
+            message="User status updated successfully"
+        )
+        
+    except Exception as e:
+        if isinstance(e, HTTPException):
+            raise e
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid user ID format"
+        )
+
+@router.delete("/users/{user_id}", response_model=ApiResponse)
+async def delete_user(
+    user_id: str,
+    current_user: User = Depends(admin_required)
+):
+    """Delete a user"""
+    db = await get_database()
+    
+    try:
+        result = await db.users.delete_one({"_id": ObjectId(user_id)})
+        
+        if result.deleted_count == 0:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found"
+            )
+        
+        return ApiResponse(
+            status="success",
+            message="User deleted successfully"
+        )
+        
+    except Exception as e:
+        if isinstance(e, HTTPException):
+            raise e
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid user ID format"
+        )

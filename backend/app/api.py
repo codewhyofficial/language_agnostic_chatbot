@@ -15,7 +15,7 @@ router.include_router(analytics.router)
 @router.get("/api/v1")
 async def api_root():
     return {
-        "message": "Multilingual Campus Chatbot API v1.0",
+        "message": "Aarambh - Multilingual Campus Assistant API v1.0",
         "version": "1.0.0",
         "features": [
             "Multi-language chat support (EN, HI, MRW, MEW, SHK)",

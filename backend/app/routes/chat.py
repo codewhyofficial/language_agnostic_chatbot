@@ -12,6 +12,7 @@ from ..auth import get_current_active_user
 from ..database import get_database
 from ..llm_service import llm_service
 from ..config import settings
+from ..utils import convert_mongo_document
 from bson import ObjectId
 
 router = APIRouter(prefix="/api/v1/chat", tags=["Chat"])
@@ -33,14 +34,16 @@ async def send_message(
         if message.session_id:
             chat_log_data = await db.chat_logs.find_one({
                 "session_id": session_id,
-                "user_id": ObjectId(current_user.id)
+                "user_id": str(current_user.id)
             })
             if chat_log_data:
+                # Convert ObjectId to string for _id field
+                chat_log_data['_id'] = str(chat_log_data['_id'])
                 chat_log = ChatLog(**chat_log_data)
         
         if not chat_log:
             chat_log = ChatLog(
-                user_id=ObjectId(current_user.id),
+                user_id=str(current_user.id),
                 session_id=session_id,
                 messages=[],
                 created_at=datetime.utcnow()
@@ -80,7 +83,7 @@ async def send_message(
         sources = []
         for source in llm_response.get('sources', []):
             sources.append(Source(
-                doc_id=ObjectId() if not source.get('doc_id') else ObjectId(source['doc_id']),
+                doc_id=str(uuid.uuid4()) if not source.get('doc_id') else str(source['doc_id']),
                 chunk_id=source.get('chunk_id', str(uuid.uuid4())),
                 title=source.get('title', 'Unknown')
             ))
@@ -108,7 +111,7 @@ async def send_message(
             )
         else:
             result = await db.chat_logs.insert_one(chat_log.dict(exclude={"id"}))
-            chat_log.id = result.inserted_id
+            chat_log.id = str(result.inserted_id)
         
         # Prepare book slot options if fallback is required
         book_slot_options = None
@@ -170,7 +173,7 @@ async def get_chat_session(
     # Get chat log
     chat_log_data = await db.chat_logs.find_one({
         "session_id": session_id,
-        "user_id": ObjectId(current_user.id)
+        "user_id": str(current_user.id)
     })
     
     if not chat_log_data:
@@ -179,6 +182,9 @@ async def get_chat_session(
             detail="Chat session not found"
         )
     
+    chat_log_data = convert_mongo_document(chat_log_data)
+    # Convert ObjectId to string for _id field
+    chat_log_data['_id'] = str(chat_log_data['_id'])
     chat_log = ChatLog(**chat_log_data)
     
     # Convert messages to response format
@@ -187,8 +193,16 @@ async def get_chat_session(
         sources = []
         if msg.meta and msg.meta.sources:
             for source in msg.meta.sources:
-                # Get source document info
-                doc_info = await db.faqs.find_one({"_id": ObjectId(source.doc_id)})
+                # Get source document info - handle both ObjectId and UUID formats
+                doc_info = None
+                try:
+                    # Try to convert to ObjectId first
+                    doc_info = await db.faqs.find_one({"_id": ObjectId(source.doc_id)})
+                except Exception:
+                    # If it's not a valid ObjectId, skip document lookup
+                    # This handles cases where doc_id might be a UUID or other format
+                    pass
+                
                 sources.append(SourceInfo(
                     title=doc_info.get('title', 'Unknown') if doc_info else source.title,
                     url=doc_info.get('source_url', '') if doc_info else '',
@@ -225,15 +239,17 @@ async def get_chat_history(
     skip = (page - 1) * per_page
     
     # Get total count
-    total = await db.chat_logs.count_documents({"user_id": ObjectId(current_user.id)})
+    total = await db.chat_logs.count_documents({"user_id": str(current_user.id)})
     
     # Get chat logs
     chat_logs_cursor = db.chat_logs.find(
-        {"user_id": ObjectId(current_user.id)}
+        {"user_id": str(current_user.id)}
     ).sort("created_at", -1).skip(skip).limit(per_page)
     
     sessions = []
     async for chat_log_data in chat_logs_cursor:
+        # Convert ObjectId to string for _id field
+        chat_log_data['_id'] = str(chat_log_data['_id'])
         chat_log = ChatLog(**chat_log_data)
         
         # Get last few messages for preview
@@ -284,7 +300,7 @@ async def submit_feedback(
     result = await db.chat_logs.update_one(
         {
             "session_id": feedback.session_id,
-            "user_id": ObjectId(current_user.id)
+            "user_id": str(current_user.id)
         },
         {
             "$set": {

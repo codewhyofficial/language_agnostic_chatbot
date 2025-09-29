@@ -56,18 +56,18 @@ const ChatPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 flex">
+    <div className="h-screen bg-gray-50 flex overflow-hidden">
       {/* Main Chat Area */}
-      <div className="flex-1 flex flex-col">
+      <div className="flex-1 flex flex-col min-w-0">
         {/* Mobile Header */}
-        <div className="lg:hidden bg-white border-b border-gray-200 px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center space-x-3">
-            <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center">
+        <div className="lg:hidden bg-white/95 backdrop-blur-sm border-b border-gray-200 px-4 py-3 flex items-center justify-between flex-shrink-0 sticky top-0 z-30">
+          <div className="flex items-center space-x-3 min-w-0 flex-1">
+            <div className="w-8 h-8 bg-gradient-primary rounded-lg flex items-center justify-center shadow-soft">
               <span className="text-white text-sm font-bold">🤖</span>
             </div>
-            <div>
-              <h1 className="text-lg font-semibold text-gray-900">CampusBot</h1>
-              <p className="text-sm text-gray-500">Multilingual Assistant</p>
+            <div className="min-w-0 flex-1">
+              <h1 className="text-lg font-semibold text-gray-900 truncate">Aarambh</h1>
+              <p className="text-sm text-gray-500 truncate">Multilingual Assistant</p>
             </div>
           </div>
           
@@ -75,24 +75,24 @@ const ChatPage = () => {
             variant="ghost"
             size="sm"
             onClick={handleSidebarToggle}
-            className="p-2"
+            className="p-2 touch-target flex-shrink-0"
           >
-            <Bars3Icon className="h-6 w-6" />
+            <Bars3Icon className="h-5 w-5" />
           </Button>
         </div>
 
         {/* Chat Interface */}
-        <div className="flex-1 flex flex-col">
+        <div className="flex-1 flex flex-col min-h-0">
           <ChatInterface />
         </div>
       </div>
 
-      {/* Sidebar */}
-      <div className="hidden lg:block w-80 border-l border-gray-200">
+      {/* Desktop Sidebar */}
+      <div className="hidden lg:block w-80 xl:w-96 border-l border-gray-200 bg-white">
         <Sidebar isOpen={true} onClose={() => {}} />
       </div>
 
-      {/* Mobile Sidebar */}
+      {/* Mobile Sidebar Overlay */}
       <div className="lg:hidden">
         <Sidebar isOpen={sidebarOpen} onClose={handleSidebarClose} />
       </div>

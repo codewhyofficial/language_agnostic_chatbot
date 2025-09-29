@@ -14,13 +14,23 @@ class UserRegister(BaseModel):
     name: str = Field(..., min_length=2, max_length=100)
     email: EmailStr
     password: str = Field(..., min_length=6, max_length=100)
-    role: UserRole = UserRole.STUDENT
+    # Note: role is not included in registration for security
+    # All new users are automatically assigned 'user' role
     department: Optional[str] = None
     course: Optional[str] = None
     semester: Optional[str] = None
     preferred_language: Language = Language.EN
     phone: Optional[str] = None
     profile_context: Optional[Dict[str, Any]] = {}
+
+class UserProfileUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=2, max_length=100)
+    department: Optional[str] = None
+    course: Optional[str] = None
+    semester: Optional[str] = None
+    preferred_language: Optional[Language] = None
+    phone: Optional[str] = None
+    profile_context: Optional[Dict[str, Any]] = None
 
 class UserLogin(BaseModel):
     email: EmailStr
@@ -182,6 +192,17 @@ class FAQIngestRequest(BaseModel):
     language: Language
     source_type: SourceType
     tags: List[str] = []
+    source_url: Optional[str] = None
+    expires_at: Optional[datetime] = None
+
+class FAQUpdateRequest(BaseModel):
+    title: Optional[str] = None
+    content: Optional[str] = None
+    source_type: Optional[SourceType] = None
+    source_url: Optional[str] = None
+    language: Optional[Language] = None
+    tags: Optional[List[str]] = None
+    expires_at: Optional[datetime] = None
 
 class FAQResponse(BaseModel):
     id: str
@@ -190,6 +211,8 @@ class FAQResponse(BaseModel):
     source_type: SourceType
     source_url: Optional[str] = None
     language: Language
+    tags: List[str] = []
+    expires_at: Optional[datetime] = None
     created_at: datetime
 
 class FAQListResponse(BaseModel):

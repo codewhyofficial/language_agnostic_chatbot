@@ -47,11 +47,41 @@ apiClient.interceptors.response.use(
           return apiClient(originalRequest);
         }
       } catch (refreshError) {
-        // Refresh failed, redirect to login
+        // Refresh failed, clear auth and redirect to login
         localStorage.removeItem('access_token');
         localStorage.removeItem('refresh_token');
         localStorage.removeItem('user');
-        window.location.href = '/login';
+        
+        // Show session expired message
+        toast.error('Your session has expired. Please log in again.');
+        
+        // Redirect to login after a short delay
+        setTimeout(() => {
+          window.location.href = '/login';
+        }, 1000);
+        
+        return Promise.reject(error);
+      }
+    }
+
+    // Handle token expiry specifically
+    if (error.response?.status === 401) {
+      // Check if it's a token expiry issue
+      const message = error.response?.data?.detail || '';
+      if (message.includes('expired') || message.includes('invalid')) {
+        toast.error('Your session has expired. Please log in again.');
+        
+        // Clear auth data
+        localStorage.removeItem('access_token');
+        localStorage.removeItem('refresh_token');
+        localStorage.removeItem('user');
+        
+        // Redirect to login
+        setTimeout(() => {
+          window.location.href = '/login';
+        }, 1000);
+        
+        return Promise.reject(error);
       }
     }
 
@@ -238,6 +268,11 @@ export const api = {
       return response.data;
     },
 
+    async updateFAQ(faqId, faqData) {
+      const response = await apiClient.put(`/admin/faqs/${faqId}`, faqData);
+      return response.data;
+    },
+
     async deleteFAQ(faqId) {
       const response = await apiClient.delete(`/admin/faqs/${faqId}`);
       return response.data;
@@ -265,6 +300,55 @@ export const api = {
       const response = await apiClient.get('/admin/analytics/usage', {
         params: { days },
       });
+      return response.data;
+    },
+
+    async getChatHistory(params = {}) {
+      const response = await apiClient.get('/admin/analytics/chats', { params });
+      return response.data;
+    },
+
+    // User Management
+    async getUsers(params = {}) {
+      const response = await apiClient.get('/admin/users', { params });
+      return response.data;
+    },
+
+    async getUser(userId) {
+      const response = await apiClient.get(`/admin/users/${userId}`);
+      return response.data;
+    },
+
+    async updateUser(userId, userData) {
+      const response = await apiClient.put(`/admin/users/${userId}`, userData);
+      return response.data;
+    },
+
+    async deleteUser(userId) {
+      const response = await apiClient.delete(`/admin/users/${userId}`);
+      return response.data;
+    },
+
+    async createUser(userData) {
+      const response = await apiClient.post('/admin/users', userData);
+      return response.data;
+    },
+
+    async toggleUserStatus(userId, isActive) {
+      const response = await apiClient.patch(`/admin/users/${userId}/status`, { is_active: isActive });
+      return response.data;
+    },
+  },
+
+  // ==================== PUBLIC ====================
+  public: {
+    async getNotices(params = {}) {
+      const response = await apiClient.get('/notices', { params });
+      return response.data;
+    },
+
+    async getDeadlines(params = {}) {
+      const response = await apiClient.get('/deadlines', { params });
       return response.data;
     },
   },

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Seed Data Script for Multilingual Campus Chatbot
+Seed Data Script for Aarambh - Multilingual Campus Assistant
 Run this script to populate the database with initial test data.
 """
 
@@ -30,7 +30,7 @@ async def create_test_users():
         {
             "email": "student@demo.com",
             "password_hash": pwd_context.hash("password"),
-            "role": UserRole.STUDENT.value,
+            "role": UserRole.USER.value,
             "name": "Demo Student",
             "phone": "+91-9876543210",
             "department": "Computer Science",
@@ -65,7 +65,7 @@ async def create_test_users():
         {
             "email": "hindi.student@demo.com",
             "password_hash": pwd_context.hash("password"), 
-            "role": UserRole.STUDENT.value,
+            "role": UserRole.USER.value,
             "name": "राज शर्मा",
             "phone": "+91-9876543212",
             "department": "Electronics",

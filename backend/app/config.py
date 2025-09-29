@@ -9,8 +9,8 @@ load_dotenv()
 
 class Settings(BaseSettings):
     # App Configuration
-    APP_NAME: str = "Multilingual Campus Chatbot API"
-    APP_DESCRIPTION: str = "Backend API for Multilingual Campus Chatbot System"
+    APP_NAME: str = "Aarambh - Multilingual Campus Assistant API"
+    APP_DESCRIPTION: str = "Backend API for Aarambh - Multilingual Campus Assistant System"
     VERSION: str = "1.0.0"
     
     # Server Configuration
@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
     REFRESH_TOKEN_EXPIRE_DAYS: int = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "30"))
+    
+    # Session Management
+    SESSION_TIMEOUT_MINUTES: int = int(os.getenv("SESSION_TIMEOUT_MINUTES", "60"))
+    SESSION_WARNING_MINUTES: int = int(os.getenv("SESSION_WARNING_MINUTES", "5"))
+    SESSION_ACTIVITY_THRESHOLD_SECONDS: int = int(os.getenv("SESSION_ACTIVITY_THRESHOLD_SECONDS", "30"))
     
     # AI/LLM Configuration
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")

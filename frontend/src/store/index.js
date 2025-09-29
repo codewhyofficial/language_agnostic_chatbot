@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { api, apiUtils } from '../api';
+import { SESSION_CONFIG } from '../constants/session';
 import toast from 'react-hot-toast';
 
 // ==================== AUTH STORE ====================
@@ -11,17 +12,25 @@ export const useAuthStore = create(
       token: null,
       isAuthenticated: false,
       isLoading: false,
+      lastActivity: null,
+      sessionTimeout: null,
 
       login: async (credentials) => {
         set({ isLoading: true });
         try {
           const response = await api.auth.login(credentials);
+          const now = new Date();
           set({
             user: response.user,
             token: response.access_token,
             isAuthenticated: true,
             isLoading: false,
+            lastActivity: now,
           });
+          
+          // Set up session timeout (60 minutes = 3600000 ms)
+          get().setupSessionTimeout();
+          
           toast.success('Login successful!');
           return response;
         } catch (error) {
@@ -47,10 +56,15 @@ export const useAuthStore = create(
         try {
           await api.auth.logout();
         } finally {
+          // Clear session timeout
+          get().clearSessionTimeout();
+          
           set({
             user: null,
             token: null,
             isAuthenticated: false,
+            lastActivity: null,
+            sessionTimeout: null,
           });
           apiUtils.clearAuth();
           toast.success('Logged out successfully');
@@ -70,16 +84,84 @@ export const useAuthStore = create(
         }
       },
 
+      // Session management functions
+      setupSessionTimeout: () => {
+        const { clearSessionTimeout } = get();
+        clearSessionTimeout(); // Clear any existing timeout
+        
+        // Set up new timeout
+        const timeout = setTimeout(() => {
+          get().handleSessionExpiry();
+        }, SESSION_CONFIG.TIMEOUT_MS);
+        
+        set({ sessionTimeout: timeout });
+      },
+
+      clearSessionTimeout: () => {
+        const { sessionTimeout } = get();
+        if (sessionTimeout) {
+          clearTimeout(sessionTimeout);
+          set({ sessionTimeout: null });
+        }
+      },
+
+      updateActivity: () => {
+        const now = new Date();
+        set({ lastActivity: now });
+        
+        // Reset session timeout on activity
+        get().setupSessionTimeout();
+      },
+
+      handleSessionExpiry: () => {
+        const { isAuthenticated } = get();
+        if (isAuthenticated) {
+          toast.error('Your session has expired. Please log in again.');
+          get().logout();
+        }
+      },
+
+      checkTokenExpiry: () => {
+        const token = localStorage.getItem('access_token');
+        if (!token) return false;
+        
+        try {
+          const payload = JSON.parse(atob(token.split('.')[1]));
+          const now = Math.floor(Date.now() / 1000);
+          return payload.exp > now;
+        } catch (error) {
+          return false;
+        }
+      },
+
       // Initialize auth state from localStorage
       initialize: () => {
         const token = localStorage.getItem('access_token');
         const user = apiUtils.getCurrentUser();
+        
         if (token && user) {
-          set({
-            user,
-            token,
-            isAuthenticated: true,
-          });
+          // Check if token is still valid
+          if (get().checkTokenExpiry()) {
+            set({
+              user,
+              token,
+              isAuthenticated: true,
+              lastActivity: new Date(),
+            });
+            
+            // Set up session timeout
+            get().setupSessionTimeout();
+          } else {
+            // Token expired, clear auth data
+            apiUtils.clearAuth();
+            set({
+              user: null,
+              token: null,
+              isAuthenticated: false,
+              lastActivity: null,
+              sessionTimeout: null,
+            });
+          }
         }
       },
     }),
@@ -90,6 +172,7 @@ export const useAuthStore = create(
         user: state.user,
         token: state.token,
         isAuthenticated: state.isAuthenticated,
+        lastActivity: state.lastActivity,
       }),
     }
   )
@@ -100,6 +183,8 @@ export const useChatStore = create((set, get) => ({
   currentSession: null,
   messages: [],
   sessions: [],
+  filteredSessions: [],
+  searchQuery: '',
   isLoading: false,
   isTyping: false,
   selectedLanguage: 'en',
@@ -183,10 +268,46 @@ export const useChatStore = create((set, get) => ({
   loadChatHistory: async () => {
     try {
       const response = await api.chat.getChatHistory();
-      set({ sessions: response.sessions });
+      set({ 
+        sessions: response.sessions,
+        filteredSessions: response.sessions 
+      });
     } catch (error) {
       toast.error('Failed to load chat history');
     }
+  },
+
+  searchChatHistory: (query) => {
+    const { sessions } = get();
+    const searchQuery = query.toLowerCase().trim();
+    
+    if (!searchQuery) {
+      set({ 
+        searchQuery: '',
+        filteredSessions: sessions 
+      });
+      return;
+    }
+
+    const filtered = sessions.filter(session => {
+      // Search in session messages
+      return session.messages.some(message => 
+        message.text.toLowerCase().includes(searchQuery)
+      );
+    });
+
+    set({ 
+      searchQuery,
+      filteredSessions: filtered 
+    });
+  },
+
+  clearSearch: () => {
+    const { sessions } = get();
+    set({ 
+      searchQuery: '',
+      filteredSessions: sessions 
+    });
   },
 
   submitFeedback: async (sessionId, rating, comments) => {
@@ -230,9 +351,10 @@ export const useNoticesStore = create((set) => ({
   loadNotices: async (params = {}) => {
     set({ isLoading: true });
     try {
-      const response = await api.notices.getNotices(params);
+      // Use public API for notices (accessible to all users)
+      const response = await api.public.getNotices(params);
       set({
-        notices: response.notices,
+        notices: response.notices || [],
         isLoading: false,
       });
     } catch (error) {
@@ -290,7 +412,7 @@ export const useDeadlinesStore = create((set) => ({
   loadDeadlines: async (params = {}) => {
     set({ isLoading: true });
     try {
-      const response = await api.deadlines.getDeadlines(params);
+      const response = await api.public.getDeadlines(params);
       set({
         deadlines: response.deadlines,
         isLoading: false,

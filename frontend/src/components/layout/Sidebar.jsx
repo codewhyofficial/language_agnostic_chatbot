@@ -6,6 +6,7 @@ import {
   UserCircleIcon,
   XMarkIcon
 } from '@heroicons/react/24/outline';
+import { motion, AnimatePresence } from 'framer-motion';
 import { useUIStore, useNoticesStore, useDeadlinesStore, useChatStore, useAuthStore } from '../../store';
 import { apiUtils } from '../../api';
 import clsx from 'clsx';
@@ -33,7 +34,7 @@ const Sidebar = ({ isOpen, onClose }) => {
         loadNotices();
         break;
       case 'deadlines':
-        loadDeadlines();
+        loadDeadlines({ upcoming_only: false });
         break;
       case 'history':
         loadChatHistory();
@@ -44,68 +45,148 @@ const Sidebar = ({ isOpen, onClose }) => {
   return (
     <>
       {/* Mobile overlay */}
-      {isOpen && (
-        <div 
-          className="fixed inset-0 bg-black bg-opacity-25 z-20 lg:hidden"
-          onClick={onClose}
-        />
-      )}
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div 
+            className="fixed inset-0 bg-black bg-opacity-25 z-20 lg:hidden"
+            onClick={onClose}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.3 }}
+          />
+        )}
+      </AnimatePresence>
       
       {/* Sidebar */}
-      <div className={clsx(
-        'fixed right-0 top-0 h-full w-80 bg-white shadow-xl z-30 transform transition-transform duration-300 ease-in-out lg:relative lg:transform-none',
-        isOpen ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'
-      )}>
+      <motion.div 
+        className={clsx(
+          'fixed right-0 top-0 h-full w-80 xl:w-96 bg-white shadow-hard z-30 flex flex-col lg:relative',
+          isOpen ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'
+        )}
+        initial={{ x: 320 }}
+        animate={{ x: isOpen ? 0 : 320 }}
+        transition={{ duration: 0.3, ease: [0.4, 0.0, 0.2, 1] }}
+      >
         {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-gray-200">
-          <h2 className="text-lg font-semibold text-gray-900">Dashboard</h2>
-          <button
+        <motion.div 
+          className="flex items-center justify-between p-4 lg:p-6 border-b border-gray-200 bg-gray-50/50"
+          initial={{ opacity: 0, y: -20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5 }}
+        >
+          <h2 className="text-lg lg:text-xl font-semibold text-gray-900">Dashboard</h2>
+          <motion.button
             onClick={onClose}
-            className="lg:hidden p-2 rounded-md text-gray-400 hover:text-gray-600 hover:bg-gray-100"
+            className="lg:hidden p-2 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 touch-target transition-colors"
+            whileHover={{ scale: 1.1 }}
+            whileTap={{ scale: 0.9 }}
           >
             <XMarkIcon className="h-5 w-5" />
-          </button>
-        </div>
+          </motion.button>
+        </motion.div>
 
         {/* Tabs */}
-        <div className="flex border-b border-gray-200">
-          {tabs.map((tab) => {
+        <motion.div 
+          className="flex border-b border-gray-200 bg-white"
+          initial={{ opacity: 0, y: -10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.1 }}
+        >
+          {tabs.map((tab, index) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             
             return (
-              <button
+              <motion.button
                 key={tab.id}
                 onClick={() => handleTabClick(tab.id)}
                 className={clsx(
-                  'flex-1 flex flex-col items-center py-3 px-2 text-xs font-medium transition-colors',
+                  'flex-1 flex flex-col items-center py-3 px-2 text-xs font-medium transition-all duration-200 touch-target',
                   isActive
-                    ? 'text-blue-600 bg-blue-50 border-b-2 border-blue-600'
+                    ? 'text-primary-600 bg-primary-50 border-b-2 border-primary-600'
                     : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'
                 )}
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.2 + index * 0.1 }}
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.95 }}
               >
                 <div className="relative">
-                  <Icon className="h-5 w-5 mb-1" />
+                  <Icon className="h-4 w-4 lg:h-5 lg:w-5 mb-1" />
                   {tab.count > 0 && (
-                    <span className="absolute -top-2 -right-2 bg-red-500 text-white text-xs rounded-full h-5 w-5 flex items-center justify-center">
+                    <motion.span 
+                      className="absolute -top-1 -right-1 bg-error-500 text-white text-xs rounded-full h-4 w-4 lg:h-5 lg:w-5 flex items-center justify-center text-xs"
+                      initial={{ scale: 0 }}
+                      animate={{ scale: 1 }}
+                      transition={{ type: "spring", stiffness: 300 }}
+                    >
                       {tab.count > 99 ? '99+' : tab.count}
-                    </span>
+                    </motion.span>
                   )}
                 </div>
-                <span>{tab.name}</span>
-              </button>
+                <span className="truncate">{tab.name}</span>
+              </motion.button>
             );
           })}
-        </div>
+        </motion.div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto">
-          {activeTab === 'notices' && <NoticesTab />}
-          {activeTab === 'deadlines' && <DeadlinesTab />}
-          {activeTab === 'history' && <HistoryTab />}
-          {activeTab === 'profile' && <ProfileTab />}
-        </div>
-      </div>
+        <motion.div 
+          className="flex-1 overflow-y-auto"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.3 }}
+        >
+          <AnimatePresence mode="wait">
+            {activeTab === 'notices' && (
+              <motion.div
+                key="notices"
+                initial={{ opacity: 0, x: 20 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -20 }}
+                transition={{ duration: 0.3 }}
+              >
+                <NoticesTab />
+              </motion.div>
+            )}
+            {activeTab === 'deadlines' && (
+              <motion.div
+                key="deadlines"
+                initial={{ opacity: 0, x: 20 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -20 }}
+                transition={{ duration: 0.3 }}
+              >
+                <DeadlinesTab />
+              </motion.div>
+            )}
+            {activeTab === 'history' && (
+              <motion.div
+                key="history"
+                initial={{ opacity: 0, x: 20 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -20 }}
+                transition={{ duration: 0.3 }}
+              >
+                <HistoryTab />
+              </motion.div>
+            )}
+            {activeTab === 'profile' && (
+              <motion.div
+                key="profile"
+                initial={{ opacity: 0, x: 20 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -20 }}
+                transition={{ duration: 0.3 }}
+              >
+                <ProfileTab />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </motion.div>
+      </motion.div>
     </>
   );
 };
@@ -137,21 +218,21 @@ const NoticesTab = () => {
             </h3>
             <span className={clsx(
               'text-xs px-2 py-1 rounded-full',
-              notice.priority === 'high' 
-                ? 'bg-red-100 text-red-800'
-                : notice.priority === 'normal'
-                ? 'bg-yellow-100 text-yellow-800'
+              notice.source_type === 'pdf' 
+                ? 'bg-blue-100 text-blue-800'
+                : notice.source_type === 'faq'
+                ? 'bg-green-100 text-green-800'
                 : 'bg-gray-100 text-gray-800'
             )}>
-              {notice.priority}
+              {notice.source_type}
             </span>
           </div>
           <p className="text-sm text-gray-600 line-clamp-3 mb-2">
-            {notice.body}
+            {notice.content}
           </p>
           <div className="flex justify-between items-center text-xs text-gray-500">
-            <span>{apiUtils.formatDate(notice.published_at)}</span>
-            {notice.tags.length > 0 && (
+            <span>{apiUtils.formatDate(notice.created_at)}</span>
+            {notice.tags && notice.tags.length > 0 && (
               <div className="flex gap-1">
                 {notice.tags.slice(0, 2).map(tag => (
                   <span key={tag} className="bg-blue-100 text-blue-800 px-2 py-0.5 rounded">
@@ -254,7 +335,7 @@ const DeadlinesTab = () => {
 
 // History Tab Component
 const HistoryTab = () => {
-  const { sessions, isLoading, setCurrentSession, loadSession } = useChatStore();
+  const { sessions, isLoading, setCurrentSession, loadSession, clearCurrentSession } = useChatStore();
 
   if (isLoading) {
     return <div className="p-4 text-center text-gray-500">Loading chat history...</div>;
@@ -278,8 +359,23 @@ const HistoryTab = () => {
     }
   };
 
+  const handleNewChat = () => {
+    clearCurrentSession();
+  };
+
   return (
-    <div className="p-4 space-y-3">
+    <div className="p-4 space-y-3 max-h-full overflow-y-auto">
+      {/* New Chat Button */}
+      <button
+        onClick={handleNewChat}
+        className="w-full flex items-center justify-center space-x-2 px-4 py-3 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors mb-4"
+      >
+        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+        </svg>
+        <span>Start New Chat</span>
+      </button>
+      
       {sessions.map((session) => (
         <button
           key={session.session_id}

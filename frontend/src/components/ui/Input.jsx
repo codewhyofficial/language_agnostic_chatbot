@@ -8,22 +8,30 @@ const Input = forwardRef(({
   className,
   type = 'text',
   required = false,
+  size = 'md',
   ...props
 }, ref) => {
+  const sizeClasses = {
+    sm: 'px-3 py-2 text-sm min-h-[36px]',
+    md: 'px-4 py-3 text-sm min-h-[40px]',
+    lg: 'px-4 py-3 text-base min-h-[44px]',
+  };
+
   const inputClasses = clsx(
-    'block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm placeholder-gray-400',
-    'focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500',
-    'disabled:bg-gray-50 disabled:text-gray-500 disabled:cursor-not-allowed',
-    error && 'border-red-300 focus:ring-red-500 focus:border-red-500',
+    'input-base',
+    sizeClasses[size],
+    error && 'input-error',
     className
   );
 
   return (
-    <div className="space-y-1">
+    <div className="form-group">
       {label && (
-        <label className="block text-sm font-medium text-gray-700">
+        <label className={clsx(
+          'form-label',
+          required && 'form-label-required'
+        )}>
           {label}
-          {required && <span className="text-red-500 ml-1">*</span>}
         </label>
       )}
       <input
@@ -33,10 +41,10 @@ const Input = forwardRef(({
         {...props}
       />
       {error && (
-        <p className="text-sm text-red-600">{error}</p>
+        <p className="form-error">{error}</p>
       )}
       {helperText && !error && (
-        <p className="text-sm text-gray-500">{helperText}</p>
+        <p className="form-helper">{helperText}</p>
       )}
     </div>
   );

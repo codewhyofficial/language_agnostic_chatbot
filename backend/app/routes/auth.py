@@ -3,7 +3,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from datetime import datetime, timedelta
 from ..schemas import (
     UserRegister, UserLogin, TokenResponse, UserProfile, 
-    RefreshTokenRequest, ApiResponse
+    RefreshTokenRequest, ApiResponse, UserProfileUpdate
 )
 from ..models import User
 from ..auth import (
@@ -34,10 +34,12 @@ async def register_user(user_data: UserRegister):
     hashed_password = get_password_hash(user_data.password)
     
     # Create user document
+    # SECURITY: Always set role to 'user' for new registrations
+    # Only admins can assign admin roles through the admin panel
     user_doc = {
         "email": user_data.email,
         "password_hash": hashed_password,
-        "role": user_data.role,
+        "role": "user",  # Force role to 'user' for security
         "name": user_data.name,
         "phone": user_data.phone,
         "department": user_data.department,
@@ -45,6 +47,7 @@ async def register_user(user_data: UserRegister):
         "semester": user_data.semester,
         "preferred_language": user_data.preferred_language,
         "profile_context": user_data.profile_context or {},
+        "is_active": True,  # New users are active by default
         "created_at": datetime.utcnow(),
         "last_active_at": datetime.utcnow()
     }
@@ -126,23 +129,30 @@ async def get_current_user_profile(current_user: User = Depends(get_current_acti
 
 @router.put("/me", response_model=ApiResponse)
 async def update_user_profile(
-    profile_data: UserRegister,
+    profile_data: UserProfileUpdate,
     current_user: User = Depends(get_current_active_user)
 ):
     """Update current user profile"""
     db = await get_database()
     
-    # Prepare update data (exclude email and password)
-    update_data = {
-        "name": profile_data.name,
-        "phone": profile_data.phone,
-        "department": profile_data.department,
-        "course": profile_data.course,
-        "semester": profile_data.semester,
-        "preferred_language": profile_data.preferred_language,
-        "profile_context": profile_data.profile_context or {},
-        "last_active_at": datetime.utcnow()
-    }
+    # Prepare update data (only include fields that are provided)
+    update_data = {}
+    if profile_data.name is not None:
+        update_data["name"] = profile_data.name
+    if profile_data.phone is not None:
+        update_data["phone"] = profile_data.phone
+    if profile_data.department is not None:
+        update_data["department"] = profile_data.department
+    if profile_data.course is not None:
+        update_data["course"] = profile_data.course
+    if profile_data.semester is not None:
+        update_data["semester"] = profile_data.semester
+    if profile_data.preferred_language is not None:
+        update_data["preferred_language"] = profile_data.preferred_language
+    if profile_data.profile_context is not None:
+        update_data["profile_context"] = profile_data.profile_context
+    
+    update_data["last_active_at"] = datetime.utcnow()
     
     # Update user
     await db.users.update_one(

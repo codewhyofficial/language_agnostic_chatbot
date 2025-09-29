@@ -8,6 +8,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from .config import settings
 from .database import get_database
 from .models import User, UserRole
+from .utils import convert_mongo_document
 from bson import ObjectId
 
 # Password hashing
@@ -61,6 +62,7 @@ async def get_user_by_email(email: str) -> Optional[User]:
     db = await get_database()
     user_data = await db.users.find_one({"email": email})
     if user_data:
+        user_data = convert_mongo_document(user_data)
         return User(**user_data)
     return None
 
@@ -70,6 +72,7 @@ async def get_user_by_id(user_id: str) -> Optional[User]:
     try:
         user_data = await db.users.find_one({"_id": ObjectId(user_id)})
         if user_data:
+            user_data = convert_mongo_document(user_data)
             return User(**user_data)
     except Exception:
         pass
